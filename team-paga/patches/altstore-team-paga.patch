@@ -1,0 +1,52 @@
+diff --git a/AltServer/Devices/ALTDeviceManager+Installation.swift b/AltServer/Devices/ALTDeviceManager+Installation.swift
+index df1456e0..be793029 100644
+--- a/AltServer/Devices/ALTDeviceManager+Installation.swift
++++ b/AltServer/Devices/ALTDeviceManager+Installation.swift
+@@ -325,6 +325,14 @@ private extension ALTDeviceManager
+             return completionHandler(.success(url))
+         }
+         
++        // PATCH Team Paga: instala o AltStore compilado localmente em vez do oficial.
++        let localAltStore = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("iloader-build/AltStore-TeamPaga.ipa")
++        if url == nil, FileManager.default.fileExists(atPath: localAltStore.path)
++        {
++            NSLog("[TeamPaga] Usando AltStore local: %@", localAltStore.path)
++            return completionHandler(.success(localAltStore))
++        }
++        
+         self.fetchAltStoreDownloadURL(for: device) { result in
+             switch result
+             {
+@@ -497,7 +505,15 @@ private extension ALTDeviceManager
+             {
+                 let teams = try Result(teams, error).get()
+                 
+-                if let team = teams.first(where: { $0.type == .individual })
++                // PATCH Team Paga: prefere ALT_TEAM_ID ou 93YH86Y6L3, depois qualquer team paga.
++                let preferredTeamID = ProcessInfo.processInfo.environment["ALT_TEAM_ID"] ?? "93YH86Y6L3"
++                NSLog("[TeamPaga] Teams: %@", teams.map { "\($0.identifier) (\($0.type.rawValue)) \($0.name)" }.joined(separator: ", "))
++                if let team = teams.first(where: { $0.identifier == preferredTeamID }) ?? teams.first(where: { $0.type != .free && $0.type != .unknown })
++                {
++                    NSLog("[TeamPaga] Team escolhida: %@", team.identifier)
++                    return completionHandler(.success(team))
++                }
++                else if let team = teams.first(where: { $0.type == .individual })
+                 {
+                     return completionHandler(.success(team))
+                 }
+diff --git a/AltStore/Operations/AuthenticationOperation.swift b/AltStore/Operations/AuthenticationOperation.swift
+index 7f433607..727819b3 100644
+--- a/AltStore/Operations/AuthenticationOperation.swift
++++ b/AltStore/Operations/AuthenticationOperation.swift
+@@ -501,6 +501,11 @@ private extension AuthenticationOperation
+             case .failure(let error): completionHandler(.failure(error))
+             case .success(let teams):
+                 DatabaseManager.shared.persistentContainer.performBackgroundTask { (context) in
++                    // PATCH Team Paga: a team paga vence ate a team ativa salva (que pode ser a gratuita).
++                    if let paidTeam = teams.first(where: { $0.identifier == "93YH86Y6L3" }) ?? teams.first(where: { $0.type != .free && $0.type != .unknown })
++                    {
++                        return completionHandler(.success(paidTeam))
++                    }
+                     if let activeTeam = DatabaseManager.shared.activeTeam(in: context), let altTeam = teams.first(where: { $0.identifier == activeTeam.identifier })
+                     {
+                         completionHandler(.success(altTeam))

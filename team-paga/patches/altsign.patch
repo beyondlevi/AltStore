@@ -1,0 +1,86 @@
+diff --git a/AltSign/Sources/ALTAppleAPI+Authentication.swift b/AltSign/Sources/ALTAppleAPI+Authentication.swift
+index 7c04190..367619a 100644
+--- a/AltSign/Sources/ALTAppleAPI+Authentication.swift
++++ b/AltSign/Sources/ALTAppleAPI+Authentication.swift
+@@ -406,22 +406,24 @@ private extension ALTAppleAPI
+                                  verificationHandler: @escaping (@escaping (String?) -> Void) -> Void,
+                                  completionHandler: @escaping (Result<Void, Error>) -> Void)
+     {
+-        let requestURL = URL(string: "https://gsa.apple.com/auth/verify/phone/put?mode=sms")!
+-        let verifyURL = URL(string: "https://gsa.apple.com/auth/verify/phone/securitycode?referrer=/auth/verify/phone/put")!
++        // PATCH: a Apple passou a recusar o pedido em plist (HTTP 415). Usa JSON, como o iloader/isideload.
++        let requestURL = URL(string: "https://gsa.apple.com/auth/verify/phone")!
++        let verifyURL = URL(string: "https://gsa.apple.com/auth/verify/phone/securitycode")!
+ 
+-        var request = self.makeTwoFactorCodeRequest(url: requestURL, dsid: dsid, idmsToken: idmsToken, anisetteData: anisetteData)
+-        request.httpMethod = "POST"
++        func makeJSONRequest(url: URL, method: String, body: [String: Any]) throws -> URLRequest
++        {
++            var request = self.makeTwoFactorCodeRequest(url: url, dsid: dsid, idmsToken: idmsToken, anisetteData: anisetteData)
++            request.httpMethod = method
++            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
++            request.setValue("application/json", forHTTPHeaderField: "Accept")
++            request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
++            return request
++        }
+ 
++        let request: URLRequest
+         do
+         {
+-            let bodyXML = [
+-                "serverInfo": [
+-                    "phoneNumber.id": "1"
+-                ]
+-            ] as [String : Any]
+-            
+-            let bodyData = try PropertyListSerialization.data(fromPropertyList: bodyXML, format: .xml, options: 0)
+-            request.httpBody = bodyData
++            request = try makeJSONRequest(url: requestURL, method: "PUT", body: ["phoneNumber": ["id": 1], "mode": "sms"])
+         }
+         catch
+         {
+@@ -443,28 +445,14 @@ private extension ALTAppleAPI
+                     {
+                         guard let verificationCode = verificationCode else { throw ALTAppleAPIError(.requiresTwoFactorAuthentication) }
+                         
+-                        var request = self.makeTwoFactorCodeRequest(url: verifyURL, dsid: dsid, idmsToken: idmsToken, anisetteData: anisetteData)
+-                        request.httpMethod = "POST"
+-                        
+-                        let bodyXML = [
+-                            "securityCode.code": verificationCode,
+-                            "serverInfo": [
+-                                "mode": "sms",
+-                                "phoneNumber.id": "1"
+-                            ]
+-                        ] as [String : Any]
+-                        
+-                        let bodyData = try PropertyListSerialization.data(fromPropertyList: bodyXML, format: .xml, options: 0)
+-                        request.httpBody = bodyData
++                        let request = try makeJSONRequest(url: verifyURL, method: "POST", body: ["securityCode": ["code": verificationCode], "phoneNumber": ["id": 1], "mode": "sms"])
+                         
+                         self.sendGSARequest(request) { (result) in
+                             do
+                             {
+                                 let (_, httpResponse) = try result.get()
+                                 
+-                                guard httpResponse.statusCode == 200,
+-                                      httpResponse.allHeaderFields.keys.contains("X-Apple-PE-Token") // PE token is included in headers if we sent correct verification code.
+-                                else { throw ALTAppleAPIError(.incorrectVerificationCode) }
++                                guard (200 ..< 300).contains(httpResponse.statusCode) else { throw ALTAppleAPIError(.incorrectVerificationCode) }
+                                 
+                                 completionHandler(.success(()))
+                             }
+diff --git a/Package.swift b/Package.swift
+index 89205ae..5ca46fb 100644
+--- a/Package.swift
++++ b/Package.swift
+@@ -104,7 +104,8 @@ let package = Package(
+             ],
+             cxxSettings: [
+                 .unsafeFlags(["-w"])
+-            ]
++            ],
++            linkerSettings: [.unsafeFlags(["-Xlinker", "-undefined", "-Xlinker", "dynamic_lookup"])]
+         ),
+         
+         .target(
